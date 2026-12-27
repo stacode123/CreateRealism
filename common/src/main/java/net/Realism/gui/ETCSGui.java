@@ -22,6 +22,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.glfw.GLFWCharCallback;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -57,6 +58,14 @@ public class ETCSGui extends DLWindow {
     private static boolean openInstance = false;
     /** Set when ESC closed the screen; cleared once the key is physically released. */
     private static boolean escapeClosedGui = false;
+    /**
+     * Vanilla/minecraft char callback saved while the cab screen is open. CJK IME commits do
+     * not reach DragonLib's CharTypeEvent reliably, so non-ASCII input is captured directly
+     * from GLFW's char callback while ASCII input still flows through the saved callback.
+     */
+    private static GLFWCharCallback previousCharCallback;
+    private static boolean charCallbackInstalled = false;
+    private static long charCallbackWindow = 0L;
     /** Display scale of the focused screen. */
     private static final double focusedScale = 0.5;
 
@@ -77,6 +86,35 @@ public class ETCSGui extends DLWindow {
     public static void forceClose() {
         openInstance = false;
         escapeClosedGui = false;
+        uninstallImeCharCallback();
+    }
+
+    private void installImeCharCallback() {
+        long window = Minecraft.getInstance().getWindow().getWindow();
+        if (window == 0L || charCallbackInstalled) return;
+        previousCharCallback = GLFW.glfwSetCharCallback(window, (w, codePoint) -> {
+            ETCS etcs = etcs();
+            if (etcs != null && etcs.isRouteStationListOpen() && codePoint > 127
+                    && !Character.isISOControl(codePoint)) {
+                etcs.routeSettingsTypeText(new String(Character.toChars(codePoint)));
+                return;
+            }
+            GLFWCharCallback previous = previousCharCallback;
+            if (previous != null) previous.invoke(w, codePoint);
+        });
+        charCallbackWindow = window;
+        charCallbackInstalled = true;
+    }
+
+    private static void uninstallImeCharCallback() {
+        if (!charCallbackInstalled) return;
+        long window = Minecraft.getInstance().getWindow().getWindow();
+        if (window != 0L && charCallbackWindow == window) {
+            GLFW.glfwSetCharCallback(window, previousCharCallback);
+        }
+        previousCharCallback = null;
+        charCallbackWindow = 0L;
+        charCallbackInstalled = false;
     }
 
     /**
@@ -112,6 +150,7 @@ public class ETCSGui extends DLWindow {
 
         addEventListener(DLGuiStandardEvents.CloseEvent.class, (src, e) -> {
             openInstance = false;
+            uninstallImeCharCallback();
             // ESC closes the screen through DragonLib; remember that this press belongs to
             // the cab screen so Create does not treat it as "release the train controls".
             escapeClosedGui = isEscapeDown();
@@ -139,6 +178,12 @@ public class ETCSGui extends DLWindow {
                 if (etcs.isRouteStationListOpen()) {
                     if (e.keyCode() == GLFW.GLFW_KEY_BACKSPACE) {
                         etcs.routeSettingsBackspace();
+                        return true;
+                    }
+                    // Paste UTF-8 text (e.g. a Chinese station name) from the clipboard.
+                    if (e.keyCode() == GLFW.GLFW_KEY_V && (e.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0) {
+                        String clipboard = GLFW.glfwGetClipboardString(Minecraft.getInstance().getWindow().getWindow());
+                        if (clipboard != null) etcs.routeSettingsTypeText(clipboard);
                         return true;
                     }
                     if (acceptEnterKey(e.keyCode())) return true;
@@ -169,10 +214,13 @@ public class ETCSGui extends DLWindow {
             return false;
         });
 
-        // Typed characters go straight into the station search box while it is open.
+        // ASCII characters from DragonLib go into the station search box; non-ASCII (CJK IME)
+        // characters are captured by the GLFW char callback below to avoid double insertion.
+        installImeCharCallback();
         manager.addEventListener(DLGuiStandardEvents.CharTypeEvent.class, (src, e) -> {
             ETCS etcs = etcs();
             if (etcs == null || !etcs.isRouteStationListOpen()) return false;
+            if (e.codePoint() > 127) return false;
             etcs.routeSettingsType(e.codePoint());
             return true;
         });
