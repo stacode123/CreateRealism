@@ -96,6 +96,12 @@ public class ETCS {
     private static final int SETTINGS_Y = 14;
     private static final int SETTINGS_W = 212;
     private static final int SETTINGS_H = 339;
+
+    /** Search bar bounds in DMI units, shared with the client's native IME input anchor. */
+    public static int searchBarDmiX() { return SETTINGS_X + 8; }
+    public static int searchBarDmiY() { return SETTINGS_Y + 28; }
+    public static int searchBarDmiWidth() { return SETTINGS_W - 16; }
+    public static int searchBarDmiHeight() { return 20; }
     private static final int ROUTE_MENU_TOP = SETTINGS_Y + 32;
     private static final int ROUTE_MENU_ROW_H = 22;
     private static final int STATION_LIST_TOP = SETTINGS_Y + 56;
@@ -958,10 +964,10 @@ public class ETCS {
     private void renderRouteStationList(GuiGraphics graphics, Font font, int x0, int y0, int w, int h,
                                         int amber, int grey) {
         // Visible search bar: typing filters the station list live.
-        int barX = x0 + 8;
-        int barY = y0 + 28;
-        int barW = w - 16;
-        int barH = 20;
+        int barX = x0 + (searchBarDmiX() - SETTINGS_X);
+        int barY = y0 + (searchBarDmiY() - SETTINGS_Y);
+        int barW = searchBarDmiWidth();
+        int barH = searchBarDmiHeight();
         graphics.fill(barX, barY, barX + barW, barY + barH, 0xFF101720);
         graphics.fill(barX, barY, barX + barW, barY + 1, 0xFF39414F);
         graphics.fill(barX, barY + barH - 1, barX + barW, barY + barH, 0xFF39414F);

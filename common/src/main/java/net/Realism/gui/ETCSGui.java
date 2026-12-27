@@ -20,6 +20,8 @@ import net.Realism.trains.etcs.ETCSMessages;
 import net.Realism.trains.etcs.ETCSsounds;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.glfw.GLFWCharCallback;
@@ -66,6 +68,12 @@ public class ETCSGui extends DLWindow {
     private static GLFWCharCallback previousCharCallback;
     private static boolean charCallbackInstalled = false;
     private static long charCallbackWindow = 0L;
+    /**
+     * Invisible vanilla EditBox matched to the DMI search bar while the station list is open.
+     * IME controllers (e.g. IMBlocker) detect a focused, rendered EditBox to enable CJK input;
+     * actual text still flows through ETCS and the GLFW char callback.
+     */
+    private static EditBox imeAnchor;
     /** Display scale of the focused screen. */
     private static final double focusedScale = 0.5;
 
@@ -87,6 +95,14 @@ public class ETCSGui extends DLWindow {
         openInstance = false;
         escapeClosedGui = false;
         uninstallImeCharCallback();
+        releaseImeAnchor();
+    }
+
+    private static void releaseImeAnchor() {
+        if (imeAnchor != null) {
+            imeAnchor.setFocused(false);
+            imeAnchor = null;
+        }
     }
 
     private void installImeCharCallback() {
@@ -151,6 +167,7 @@ public class ETCSGui extends DLWindow {
         addEventListener(DLGuiStandardEvents.CloseEvent.class, (src, e) -> {
             openInstance = false;
             uninstallImeCharCallback();
+            releaseImeAnchor();
             // ESC closes the screen through DragonLib; remember that this press belongs to
             // the cab screen so Create does not treat it as "release the train controls".
             escapeClosedGui = isEscapeDown();
@@ -461,12 +478,53 @@ public class ETCSGui extends DLWindow {
             g.pose().popPose();
         }
 
+        /**
+         * The SCREEN_SPACE layer renders without component translation, so the native EditBox
+         * is drawn at screen coordinates and its caret lines up with the DMI search cursor.
+         */
+        @Override
+        public void renderOnScreen(DLGuiGraphics graphics, double mouseX, double mouseY) {
+            ETCS etcs = etcs();
+            if (imeAnchor != null && etcs != null && etcs.isRouteStationListOpen()) {
+                imeAnchor.render(graphics.graphics(), (int) mouseX, (int) mouseY, 0.0F);
+            }
+        }
+
+        /** Focus the invisible vanilla text field so IME controllers enable CJK input. */
+        private void syncImeAnchor(ETCS etcs) {
+            if (etcs == null || !etcs.isRouteStationListOpen()) {
+                releaseImeAnchor();
+                return;
+            }
+            if (imeAnchor == null) {
+                EditBox box = new EditBox(Minecraft.getInstance().font, 0, 0, 10, 10, CommonComponents.EMPTY);
+                box.setBordered(false);
+                box.setMaxLength(0);
+                box.setValue("");
+                imeAnchor = box;
+            }
+            int x = (int) Math.round(getXOnScreen() + (ETCS.searchBarDmiX() + 6) * focusedScale);
+            int y = (int) Math.round(getYOnScreen() + (ETCS.searchBarDmiY() + 6) * focusedScale);
+            int w = Math.max(1, (int) Math.round((ETCS.searchBarDmiWidth() - 12) * focusedScale));
+            int h = Math.max(1, (int) Math.round(ETCS.searchBarDmiHeight() * focusedScale));
+            imeAnchor.setX(x);
+            imeAnchor.setY(y);
+            imeAnchor.setWidth(w);
+            imeAnchor.setHeight(h);
+            imeAnchor.setVisible(true);
+            if (!imeAnchor.isFocused()) {
+                imeAnchor.setFocused(true);
+            }
+            imeAnchor.tick();
+        }
+
         @Override
         public void tick() {
             super.tick();
             // The screen dies with its power source: switching ETCS off or losing the train
             // takes the display down instead of leaving a frozen image.
             ETCS etcs = rtrain != null ? rtrain.realism$getETCS() : null;
+            syncImeAnchor(etcs);
             if (etcs == null || !etcs.toUpdate
                     || !RealismConfig.CLIENT.ETCSEnable.get()
                     || !RealismConfig.COMMON.GlobalETCSEnable.get()) {
