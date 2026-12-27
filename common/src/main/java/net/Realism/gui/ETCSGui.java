@@ -496,21 +496,21 @@ public class ETCSGui extends DLWindow {
                 releaseImeAnchor();
                 return;
             }
+            int x = (int) Math.round(getXOnScreen() + (ETCS.searchBarDmiX() + 6) * focusedScale);
+            int y = (int) Math.round(getYOnScreen() + (ETCS.searchBarDmiY() + 6) * focusedScale);
+            int w = Math.max(1, (int) Math.round((ETCS.searchBarDmiWidth() - 12) * focusedScale));
+            int h = Math.max(1, (int) Math.round(ETCS.searchBarDmiHeight() * focusedScale));
+            // 1.20.1 AbstractWidget has no setHeight; the height is fixed at construction.
             if (imeAnchor == null) {
-                EditBox box = new EditBox(Minecraft.getInstance().font, 0, 0, 10, 10, CommonComponents.EMPTY);
+                EditBox box = new EditBox(Minecraft.getInstance().font, x, y, w, h, CommonComponents.EMPTY);
                 box.setBordered(false);
                 box.setMaxLength(0);
                 box.setValue("");
                 imeAnchor = box;
             }
-            int x = (int) Math.round(getXOnScreen() + (ETCS.searchBarDmiX() + 6) * focusedScale);
-            int y = (int) Math.round(getYOnScreen() + (ETCS.searchBarDmiY() + 6) * focusedScale);
-            int w = Math.max(1, (int) Math.round((ETCS.searchBarDmiWidth() - 12) * focusedScale));
-            int h = Math.max(1, (int) Math.round(ETCS.searchBarDmiHeight() * focusedScale));
             imeAnchor.setX(x);
             imeAnchor.setY(y);
             imeAnchor.setWidth(w);
-            imeAnchor.setHeight(h);
             imeAnchor.setVisible(true);
             if (!imeAnchor.isFocused()) {
                 imeAnchor.setFocused(true);
