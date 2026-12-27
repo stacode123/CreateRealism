@@ -20,8 +20,11 @@ import net.Realism.trains.etcs.ETCSMessages;
 import net.Realism.trains.etcs.ETCSsounds;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.glfw.GLFWCharCallback;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -57,6 +60,20 @@ public class ETCSGui extends DLWindow {
     private static boolean openInstance = false;
     /** Set when ESC closed the screen; cleared once the key is physically released. */
     private static boolean escapeClosedGui = false;
+    /**
+     * Vanilla/minecraft char callback saved while the cab screen is open. CJK IME commits do
+     * not reach DragonLib's CharTypeEvent reliably, so non-ASCII input is captured directly
+     * from GLFW's char callback while ASCII input still flows through the saved callback.
+     */
+    private static GLFWCharCallback previousCharCallback;
+    private static boolean charCallbackInstalled = false;
+    private static long charCallbackWindow = 0L;
+    /**
+     * Invisible vanilla EditBox matched to the DMI search bar while the station list is open.
+     * IME controllers (e.g. IMBlocker) detect a focused, rendered EditBox to enable CJK input;
+     * actual text still flows through ETCS and the GLFW char callback.
+     */
+    private static EditBox imeAnchor;
     /** Display scale of the focused screen. */
     private static final double focusedScale = 0.5;
 
@@ -77,6 +94,43 @@ public class ETCSGui extends DLWindow {
     public static void forceClose() {
         openInstance = false;
         escapeClosedGui = false;
+        uninstallImeCharCallback();
+        releaseImeAnchor();
+    }
+
+    private static void releaseImeAnchor() {
+        if (imeAnchor != null) {
+            imeAnchor.setFocused(false);
+            imeAnchor = null;
+        }
+    }
+
+    private void installImeCharCallback() {
+        long window = Minecraft.getInstance().getWindow().getWindow();
+        if (window == 0L || charCallbackInstalled) return;
+        previousCharCallback = GLFW.glfwSetCharCallback(window, (w, codePoint) -> {
+            ETCS etcs = etcs();
+            if (etcs != null && etcs.isRouteStationListOpen() && codePoint > 127
+                    && !Character.isISOControl(codePoint)) {
+                etcs.routeSettingsTypeText(new String(Character.toChars(codePoint)));
+                return;
+            }
+            GLFWCharCallback previous = previousCharCallback;
+            if (previous != null) previous.invoke(w, codePoint);
+        });
+        charCallbackWindow = window;
+        charCallbackInstalled = true;
+    }
+
+    private static void uninstallImeCharCallback() {
+        if (!charCallbackInstalled) return;
+        long window = Minecraft.getInstance().getWindow().getWindow();
+        if (window != 0L && charCallbackWindow == window) {
+            GLFW.glfwSetCharCallback(window, previousCharCallback);
+        }
+        previousCharCallback = null;
+        charCallbackWindow = 0L;
+        charCallbackInstalled = false;
     }
 
     /**
@@ -112,6 +166,8 @@ public class ETCSGui extends DLWindow {
 
         addEventListener(DLGuiStandardEvents.CloseEvent.class, (src, e) -> {
             openInstance = false;
+            uninstallImeCharCallback();
+            releaseImeAnchor();
             // ESC closes the screen through DragonLib; remember that this press belongs to
             // the cab screen so Create does not treat it as "release the train controls".
             escapeClosedGui = isEscapeDown();
@@ -139,6 +195,12 @@ public class ETCSGui extends DLWindow {
                 if (etcs.isRouteStationListOpen()) {
                     if (e.keyCode() == GLFW.GLFW_KEY_BACKSPACE) {
                         etcs.routeSettingsBackspace();
+                        return true;
+                    }
+                    // Paste UTF-8 text (e.g. a Chinese station name) from the clipboard.
+                    if (e.keyCode() == GLFW.GLFW_KEY_V && (e.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0) {
+                        String clipboard = GLFW.glfwGetClipboardString(Minecraft.getInstance().getWindow().getWindow());
+                        if (clipboard != null) etcs.routeSettingsTypeText(clipboard);
                         return true;
                     }
                     if (acceptEnterKey(e.keyCode())) return true;
@@ -169,10 +231,13 @@ public class ETCSGui extends DLWindow {
             return false;
         });
 
-        // Typed characters go straight into the station search box while it is open.
+        // ASCII characters from DragonLib go into the station search box; non-ASCII (CJK IME)
+        // characters are captured by the GLFW char callback below to avoid double insertion.
+        installImeCharCallback();
         manager.addEventListener(DLGuiStandardEvents.CharTypeEvent.class, (src, e) -> {
             ETCS etcs = etcs();
             if (etcs == null || !etcs.isRouteStationListOpen()) return false;
+            if (e.codePoint() > 127) return false;
             etcs.routeSettingsType(e.codePoint());
             return true;
         });
@@ -413,12 +478,57 @@ public class ETCSGui extends DLWindow {
             g.pose().popPose();
         }
 
+        /**
+         * The SCREEN_SPACE layer renders without component translation, so the native EditBox
+         * is drawn at screen coordinates and its caret lines up with the DMI search cursor.
+         */
+        @Override
+        public void renderOnScreen(DLGuiGraphics graphics, double mouseX, double mouseY) {
+            ETCS etcs = etcs();
+            if (imeAnchor != null && etcs != null && etcs.isRouteStationListOpen()) {
+                //imeAnchor.render(graphics.graphics(), (int) mouseX, (int) mouseY, 0.0F);
+                GuiGraphics g = graphics.graphics();
+                g.enableScissor(0, 0, 0, 0);
+                imeAnchor.render(g, (int) mouseX, (int) mouseY, 0.0F);
+                g.disableScissor();
+            }
+        }
+
+        /** Focus the invisible vanilla text field so IME controllers enable CJK input. */
+        private void syncImeAnchor(ETCS etcs) {
+            if (etcs == null || !etcs.isRouteStationListOpen()) {
+                releaseImeAnchor();
+                return;
+            }
+            int x = (int) Math.round(getXOnScreen() + (ETCS.searchBarDmiX() + 6) * focusedScale);
+            int y = (int) Math.round(getYOnScreen() + (ETCS.searchBarDmiY() + 6) * focusedScale);
+            int w = Math.max(1, (int) Math.round((ETCS.searchBarDmiWidth() - 12) * focusedScale));
+            int h = Math.max(1, (int) Math.round(ETCS.searchBarDmiHeight() * focusedScale));
+            // 1.20.1 AbstractWidget has no setHeight; the height is fixed at construction.
+            if (imeAnchor == null) {
+                EditBox box = new EditBox(Minecraft.getInstance().font, x, y, w, h, CommonComponents.EMPTY);
+                box.setBordered(false);
+                box.setMaxLength(0);
+                box.setValue("");
+                imeAnchor = box;
+            }
+            imeAnchor.setX(x);
+            imeAnchor.setY(y);
+            imeAnchor.setWidth(w);
+            imeAnchor.setVisible(true);
+            if (!imeAnchor.isFocused()) {
+                imeAnchor.setFocused(true);
+            }
+            imeAnchor.tick();
+        }
+
         @Override
         public void tick() {
             super.tick();
             // The screen dies with its power source: switching ETCS off or losing the train
             // takes the display down instead of leaving a frozen image.
             ETCS etcs = rtrain != null ? rtrain.realism$getETCS() : null;
+            syncImeAnchor(etcs);
             if (etcs == null || !etcs.toUpdate
                     || !RealismConfig.CLIENT.ETCSEnable.get()
                     || !RealismConfig.COMMON.GlobalETCSEnable.get()) {
