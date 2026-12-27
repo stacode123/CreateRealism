@@ -58,6 +58,8 @@ public class ETCSGui extends DLWindow {
     private static final int GLASS_EDGE = 0xFF0B0D11;
 
     private static boolean openInstance = false;
+    /** Train shown by the open cab screen, or null while it is closed. */
+    private static ITrainInterface openTrain;
     /** Set when ESC closed the screen; cleared once the key is physically released. */
     private static boolean escapeClosedGui = false;
     /**
@@ -93,6 +95,7 @@ public class ETCSGui extends DLWindow {
     /** Safety net for paths that never dispatch a CloseEvent (disconnect, world change). */
     public static void forceClose() {
         openInstance = false;
+        openTrain = null;
         escapeClosedGui = false;
         uninstallImeCharCallback();
         releaseImeAnchor();
@@ -148,6 +151,17 @@ public class ETCSGui extends DLWindow {
         return true;
     }
 
+    /**
+     * Create polls the physical keys for train control even while a screen is open. The
+     * station search owns the keyboard, so typing in it must not drive the train. The other
+     * cab screen pages take no text and leave the driving keys active.
+     */
+    public static boolean shouldSuppressTrainControlKeys() {
+        if (!openInstance || openTrain == null) return false;
+        ETCS etcs = openTrain.realism$getETCS();
+        return etcs != null && etcs.isRouteStationListOpen();
+    }
+
     private static boolean isEscapeDown() {
         return InputConstants.isKeyDown(Minecraft.getInstance().getWindow().getWindow(), GLFW.GLFW_KEY_ESCAPE);
     }
@@ -163,9 +177,11 @@ public class ETCSGui extends DLWindow {
         manager.setPauseScreen(false);
         applyScale();
         openInstance = true;
+        openTrain = rtrain;
 
         addEventListener(DLGuiStandardEvents.CloseEvent.class, (src, e) -> {
             openInstance = false;
+            openTrain = null;
             uninstallImeCharCallback();
             releaseImeAnchor();
             // ESC closes the screen through DragonLib; remember that this press belongs to
