@@ -486,7 +486,11 @@ public class ETCSGui extends DLWindow {
         public void renderOnScreen(DLGuiGraphics graphics, double mouseX, double mouseY) {
             ETCS etcs = etcs();
             if (imeAnchor != null && etcs != null && etcs.isRouteStationListOpen()) {
-                imeAnchor.render(graphics.graphics(), (int) mouseX, (int) mouseY, 0.0F);
+                //imeAnchor.render(graphics.graphics(), (int) mouseX, (int) mouseY, 0.0F);
+                GuiGraphics g = graphics.graphics();
+                g.enableScissor(0, 0, 0, 0);
+                imeAnchor.render(g, (int) mouseX, (int) mouseY, 0.0F);
+                g.disableScissor();
             }
         }
 
