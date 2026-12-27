@@ -96,6 +96,12 @@ public class ETCS {
     private static final int SETTINGS_Y = 14;
     private static final int SETTINGS_W = 212;
     private static final int SETTINGS_H = 339;
+
+    /** Search bar bounds in DMI units, shared with the client's native IME input anchor. */
+    public static int searchBarDmiX() { return SETTINGS_X + 8; }
+    public static int searchBarDmiY() { return SETTINGS_Y + 28; }
+    public static int searchBarDmiWidth() { return SETTINGS_W - 16; }
+    public static int searchBarDmiHeight() { return 20; }
     private static final int ROUTE_MENU_TOP = SETTINGS_Y + 32;
     private static final int ROUTE_MENU_ROW_H = 22;
     private static final int STATION_LIST_TOP = SETTINGS_Y + 56;
@@ -585,14 +591,44 @@ public class ETCS {
 
     /** Typing on the station list filters it. */
     public void routeSettingsType(char codePoint) {
-        if (!isRouteStationListOpen() || codePoint < 32 || codePoint == 127) return;
-        routeSettingsQuery += codePoint;
+        if (!isRouteStationListOpen() || Character.isISOControl(codePoint)) return;
+        appendRouteSettingsQuery(String.valueOf(codePoint));
+    }
+
+    /** Inserts an IME-committed string or clipboard paste into the station search box. */
+    public void routeSettingsTypeText(String text) {
+        if (!isRouteStationListOpen() || text == null || text.isEmpty()) return;
+        appendRouteSettingsQuery(text);
+    }
+
+    private void appendRouteSettingsQuery(String text) {
+        StringBuilder clean = new StringBuilder();
+        text.codePoints().forEach(cp -> {
+            if (!Character.isISOControl(cp)) clean.appendCodePoint(cp);
+        });
+        if (clean.isEmpty()) return;
+        String addition = clean.toString();
+        int room = 64 - routeSettingsQuery.length();
+        if (room <= 0) return;
+        if (addition.length() > room) {
+            int cut = room;
+            while (cut > 0 && Character.isLowSurrogate(addition.charAt(cut))) cut--;
+            addition = addition.substring(0, cut);
+        }
+        if (addition.isEmpty()) return;
+        routeSettingsQuery += addition;
         refilterStations();
     }
 
     public void routeSettingsBackspace() {
         if (!isRouteStationListOpen() || routeSettingsQuery.isEmpty()) return;
-        routeSettingsQuery = routeSettingsQuery.substring(0, routeSettingsQuery.length() - 1);
+        int end = routeSettingsQuery.length();
+        int start = end - 1;
+        if (start > 0 && Character.isLowSurrogate(routeSettingsQuery.charAt(start))
+                && Character.isHighSurrogate(routeSettingsQuery.charAt(start - 1))) {
+            start--;
+        }
+        routeSettingsQuery = routeSettingsQuery.substring(0, start);
         refilterStations();
     }
 
@@ -928,10 +964,10 @@ public class ETCS {
     private void renderRouteStationList(GuiGraphics graphics, Font font, int x0, int y0, int w, int h,
                                         int amber, int grey) {
         // Visible search bar: typing filters the station list live.
-        int barX = x0 + 8;
-        int barY = y0 + 28;
-        int barW = w - 16;
-        int barH = 20;
+        int barX = x0 + (searchBarDmiX() - SETTINGS_X);
+        int barY = y0 + (searchBarDmiY() - SETTINGS_Y);
+        int barW = searchBarDmiWidth();
+        int barH = searchBarDmiHeight();
         graphics.fill(barX, barY, barX + barW, barY + barH, 0xFF101720);
         graphics.fill(barX, barY, barX + barW, barY + 1, 0xFF39414F);
         graphics.fill(barX, barY + barH - 1, barX + barW, barY + barH, 0xFF39414F);
